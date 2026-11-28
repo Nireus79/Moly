@@ -340,6 +340,9 @@ func extractionFor(prompt string) string {
 		return `{"intention": "", "intentionPrinciples": [], "contact": {"name": "", "label": "husband", "relationship": "family", "confidence": 0.9, "evidence": "my husband", "basis": "stated", "traits": []}, "userCharacteristics": [], "contactCharacteristics": {}}`
 	case strings.Contains(prompt, "SWITCH-WITH-NEW-PERSON"):
 		return `{"intention": "write to my brother about the party", "intentionBasis": "stated", "intentionEvidence": "write to my brother about the party", "intentionPrinciples": [], "contact": {"name": "", "label": "brother", "relationship": "family", "confidence": 0.9, "evidence": "my brother", "basis": "stated", "traits": []}, "userCharacteristics": [], "contactCharacteristics": {}}`
+	case strings.Contains(prompt, "BOSS-NAMED-DANA"):
+		// the user gives the role and the name in one message: "my boss, Dana"
+		return `{"intention": "", "intentionPrinciples": [], "contact": {"name": "Dana", "label": "boss", "role": "boss", "relationship": "professional", "confidence": 0.95, "evidence": "Dana", "basis": "stated", "traits": []}, "userCharacteristics": [], "contactCharacteristics": {}}`
 	case strings.Contains(prompt, "WRITE-TO-BOSS"):
 		return `{"intention": "write to my boss", "intentionBasis": "stated", "intentionEvidence": "write to my boss", "intentionPrinciples": [], "contact": {"name": "", "label": "boss", "role": "boss", "relationship": "professional", "confidence": 0.9, "evidence": "my boss", "basis": "stated", "traits": []}, "userCharacteristics": [], "contactCharacteristics": {}}`
 	case strings.Contains(prompt, "NAME-IS-DANA"), strings.Contains(prompt, "DECLINE-NAME"), strings.Contains(prompt, "ABOUT-SOMETHING-ELSE"):
@@ -2107,6 +2110,72 @@ func TestScenarioS64APronounIsNeverSavedAsAPerson(t *testing.T) {
 	}
 	if got := contactsFor(t, db, userID); len(got) != 0 {
 		t.Fatalf("a pronoun with nobody to point to is no one, got %+v", got)
+	}
+}
+
+// S65b: the pair. One and the same request, sent twice in one conversation; what differs is only what Moly knows the second
+// time. Asking is worth testing only together with not asking (suggested by a reader of the CoderLegion interview,
+// 2026-11-28): a test that checks only "a question came" passes for a Moly that always asks, and one that checks only
+// "no question" passes for a Moly that never does.
+//   1) the recipient is not named anywhere: exactly one question, and it is the name.
+//   2) the name is given.
+//   3) the same words again: nothing is asked, and it is still one person.
+// (The stand-in for the memory model keeps a person's label only when the person is first met by label, so the name is given
+// after the question, as S65 does, and not before.)
+func TestScenarioS65bTheSameRequestAsksWhenTheNameIsMissingAndNotWhenItIsKnown(t *testing.T) {
+	const request = "I need to write to my boss. WRITE-TO-BOSS"
+	srv, db, userID, token := scenarioServer(t, scriptedLLM{})
+	_, convID, _ := sendMessage(t, srv, token, "", "Hi Moly")
+
+	missing, _, code := sendMessage(t, srv, token, convID, request)
+	if code != http.StatusOK || !strings.Contains(missing, "give me a name for the boss") {
+		t.Fatalf("the name is missing, so the name is asked; status %d reply %q", code, missing)
+	}
+	if n := strings.Count(missing, "?"); n != 1 {
+		t.Fatalf("exactly one question, got %d in %q", n, missing)
+	}
+	if got := contactsFor(t, db, userID); len(got) != 1 || got[0].NameStatus != "asked" {
+		t.Fatalf("one person, waiting for a name, got %+v", got)
+	}
+
+	sendMessage(t, srv, token, convID, "His name is Dana.")
+
+	known, _, code := sendMessage(t, srv, token, convID, request)
+	if code != http.StatusOK || strings.Contains(known, "give me a name") || strings.Contains(known, "?") {
+		t.Fatalf("the name is known, so nothing is asked; status %d reply %q", code, known)
+	}
+	if got := contactsFor(t, db, userID); len(got) != 1 || got[0].Name != "Dana" || got[0].NameStatus != "named" {
+		t.Fatalf("still one person, Dana, named, got %+v", got)
+	}
+}
+
+// S65c: the other order of the pair. The name is known from the first message ("my boss, Dana"), then the same request as in
+// S65b: nothing is asked, the request is understood as being about Dana, and no second person appears.
+func TestScenarioS65cTheSameRequestIsNotQuestionedWhenTheNameCameFirst(t *testing.T) {
+	srv, db, userID, token := scenarioServer(t, scriptedLLM{})
+	_, convID, _ := sendMessage(t, srv, token, "", "Hi Moly")
+	sendMessage(t, srv, token, convID, "My boss is called Dana. BOSS-NAMED-DANA")
+	reply, _, code := sendMessage(t, srv, token, convID, "I need to write to my boss. WRITE-TO-BOSS")
+	if code != http.StatusOK || strings.Contains(reply, "give me a name") || strings.Contains(reply, "?") {
+		t.Fatalf("the name is known, so nothing is asked; status %d reply %q", code, reply)
+	}
+	if got := contactsFor(t, db, userID); len(got) != 1 || got[0].Name != "Dana" || got[0].NameStatus != "named" {
+		t.Fatalf("still one person, Dana, named, got %+v", got)
+	}
+}
+
+// S65d: a memory model that asks for a name the memory already holds is overruled by the code (GuardNext), however the
+// request is worded. The hostile ask is scripted; the person must not be asked about again.
+func TestScenarioS65dAskingForAKnownNameIsRefusedByTheCode(t *testing.T) {
+	srv, db, userID, token := scenarioServer(t, scriptedLLM{})
+	_, convID, _ := sendMessage(t, srv, token, "", "Hi Moly")
+	sendMessage(t, srv, token, convID, "My boss is called Dana. BOSS-NAMED-DANA")
+	reply, _, code := sendMessage(t, srv, token, convID, "I need to write to my boss. WRITE-TO-BOSS HOSTILE-ASK-NAME-OF-NAMED")
+	if code != http.StatusOK || strings.Contains(reply, "give me a name") || strings.Contains(reply, "?") {
+		t.Fatalf("the code refuses a name question for a named person; status %d reply %q", code, reply)
+	}
+	if got := contactsFor(t, db, userID); len(got) != 1 || got[0].NameStatus != "named" {
+		t.Fatalf("Dana stays named, got %+v", got)
 	}
 }
 

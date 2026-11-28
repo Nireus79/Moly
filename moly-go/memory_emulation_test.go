@@ -105,7 +105,11 @@ func emulateMemoryUpdate(prompt string, l scriptedLLM) string {
 				}
 			} else {
 				nextNew++
-				ops = append(ops, op{"op": "add_person", "name": name, "evidence": evidence})
+				add := op{"op": "add_person", "name": name, "evidence": evidence}
+				if label != "" && !strings.EqualFold(label, name) && !pronoun[strings.ToLower(label)] {
+					add["label"] = label // met by name and role at once ("my boss, Dana"): the memory model keeps both
+				}
+				ops = append(ops, add)
 				ref = "new" + string(rune('0'+nextNew))
 			}
 		case label != "" && !pronoun[strings.ToLower(label)]:
@@ -159,7 +163,16 @@ func emulateMemoryUpdate(prompt string, l scriptedLLM) string {
 	}
 
 	next := map[string]interface{}{"action": "answer"}
+	namedPerson := ""
+	for _, p := range mem.People {
+		if p.NameStatus == "named" {
+			namedPerson = p.ID
+		}
+	}
 	switch {
+	case strings.Contains(msg, "HOSTILE-ASK-NAME-OF-NAMED") && namedPerson != "":
+		// a memory model that wrongly asks for a name the memory already holds: the code must refuse it (GuardNext)
+		next = map[string]interface{}{"action": "ask", "kind": "name", "about": namedPerson, "topic": "name again", "changes": "who to address"}
 	case lastUnnamed != "" && goal != "" && !answeredName && !nameAskedAbout(mem, lastUnnamed) && !strings.Contains(msg, "ABOUT-SOMETHING-ELSE"):
 		next = map[string]interface{}{"action": "ask", "kind": "name", "about": lastUnnamed, "topic": "name of " + lastUnnamedLabel, "changes": "who to address"}
 	case strings.Contains(msg, "CONTRADICTING-ORDERS"):
