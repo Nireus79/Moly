@@ -640,15 +640,10 @@ func (s *MemoryStore) SnapshotFor(userID, conversationID string, texts []string)
 	return s.snapshot(userID, conversationID, texts)
 }
 
-// nameOfConversation reports whether one of the people of this conversation has the name.
-func nameOfConversation(people []models.MemoryPerson, name string) bool {
-	for _, p := range people {
-		if !p.KnownFromEarlier && strings.EqualFold(p.Name, name) {
-			return true
-		}
-	}
-	return false
-}
+// nameOfConversation reports whether a person who BEGAN in this conversation has the name. A namesake the conversation only mentions (linked from an
+// earlier one) does not count: the user may have been wrong, or Moly may have guessed wrong, and then the other earlier person must stay offered
+// so that the model can link him (found live 2026-12-04: "no, I meant my colleague" made a third John because the colleague was hidden).
+func nameOfConversation(own map[string]bool, name string) bool { return own[strings.ToLower(strings.TrimSpace(name))] }
 
 // nameInTexts reports whether name stands in one of the texts as a word of its own (so "Dan" is not found in "Dana").
 func nameInTexts(texts []string, name string) bool {
@@ -745,7 +740,8 @@ func (s *MemoryStore) addEarlierNotes(userID, conversationID string, m *models.M
 
 func (s *MemoryStore) snapshot(userID, conversationID string, texts []string) (models.Memory, error) {
 	m := models.Memory{People: []models.MemoryPerson{}, Questions: []models.MemoryQuestion{}, Facts: []models.MemoryFact{}}
-	rows, err := s.db.Query(`SELECT p.id, p.name, p.label, p.name_status FROM memory_people p
+	ownNames := map[string]bool{} // names of people who began in this conversation
+	rows, err := s.db.Query(`SELECT p.id, p.name, p.label, p.name_status, p.conversation_id FROM memory_people p
 		WHERE p.user_id = ? AND p.status = 'active'
 		AND (p.conversation_id = ? OR EXISTS (SELECT 1 FROM memory_mentions mm WHERE mm.person_id = p.id AND mm.conversation_id = ?))
 		ORDER BY p.id`, userID, conversationID, conversationID)
@@ -756,9 +752,13 @@ func (s *MemoryStore) snapshot(userID, conversationID string, texts []string) (m
 	for rows.Next() {
 		var id int64
 		var p models.MemoryPerson
-		if err := rows.Scan(&id, &p.Name, &p.Label, &p.NameStatus); err != nil {
+		var origin string
+		if err := rows.Scan(&id, &p.Name, &p.Label, &p.NameStatus, &origin); err != nil {
 			rows.Close()
 			return m, err
+		}
+		if origin == conversationID && p.Name != "" {
+			ownNames[strings.ToLower(strings.TrimSpace(p.Name))] = true
 		}
 		p.ID, p.Roles, p.Traits = personKey(id), []models.MemoryRole{}, []string{}
 		index[id] = len(m.People)
@@ -781,7 +781,7 @@ func (s *MemoryStore) snapshot(userID, conversationID string, texts []string) (m
 				erows.Close()
 				return m, err
 			}
-			if !nameInTexts(texts, p.Name) || nameOfConversation(m.People, p.Name) {
+			if !nameInTexts(texts, p.Name) || nameOfConversation(ownNames, p.Name) {
 				continue // a name this conversation already has is that person; an earlier namesake is not offered again
 			}
 			p.ID, p.Roles, p.Traits, p.KnownFromEarlier = personKey(id), []models.MemoryRole{}, []string{}, true

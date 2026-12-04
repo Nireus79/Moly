@@ -249,3 +249,29 @@ func TestTwoJohnsAreTwoContactsAndTheReplyIsToldOnlyTheOneLinkedToTheConversatio
 		t.Fatalf("c3 now about the colleague: %v", got)
 	}
 }
+
+// Found live: after a wrong answer ("the plumber") the other John must stay offered, or "no, I meant my colleague" can only make a third John.
+func TestAfterLinkingOneJohnTheOtherJohnIsStillOfferedForACorrection(t *testing.T) {
+	s, o := johnColleague(t)
+	o2 := earlierOpts(o)
+	o2.Sources = []string{"my plumber John"}
+	s.Apply(o2, []models.MemoryOp{{Op: models.OpAddPerson, Name: "John", Distinct: true, Evidence: "my plumber John"}})
+	s.db.Exec(`INSERT INTO conversations (id, user_id, name, created_at, updated_at) VALUES ('c3', 'u1', 'n', 1, 1)`)
+	o3 := o
+	o3.ConversationID, o3.MessageID, o3.Sources = "c3", "m3", []string{"The plumber John."}
+	if r, _ := s.Apply(o3, []models.MemoryOp{{Op: models.OpLinkPerson, Person: "p2", Evidence: "The plumber John"}}); !r[0].Applied {
+		t.Fatalf("%+v", r)
+	}
+	m, _ := s.SnapshotFor("u1", "c3", []string{"No, I meant my colleague John."})
+	var linked, earlier int
+	for _, p := range m.People {
+		if p.KnownFromEarlier {
+			earlier++
+		} else {
+			linked++
+		}
+	}
+	if linked != 1 || earlier != 1 {
+		t.Fatalf("the linked plumber and the colleague are both listed: %+v", m.People)
+	}
+}
