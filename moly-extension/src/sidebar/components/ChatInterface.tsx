@@ -3,6 +3,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useAboutMe } from '@/hooks/useAboutMe';
 import { getBackendManager } from '@/api/backendManager';
 import { ReflectionsPanel } from './ReflectionsPanel';
+import { PeoplePanel } from './PeoplePanel';
 import { ConversationHistoryPanel } from './ConversationHistoryPanel';
 import { OrchestratorInsightsPanel } from './OrchestratorInsightsPanel';
 import { OrchestratorInsights } from '@/types/apiTypes';
@@ -88,6 +89,7 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({ onSettingsClick })
   const stopRequested = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [showReflections, setShowReflections] = useState(false);
+  const [showPeople, setShowPeople] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [expandedEthicalNote, setExpandedEthicalNote] = useState<string | null>(null);
   const [browserSessionId, setBrowserSessionId] = useState('');
@@ -326,6 +328,7 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({ onSettingsClick })
     setCurrentConversationId('');
     setShowHistory(false);
     setShowReflections(false);
+    setShowPeople(false);
     inputRef.current?.focus();
   }, [loading]);
 
@@ -576,17 +579,24 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({ onSettingsClick })
           <button
             className="icon-btn"
             aria-pressed={showHistory}
-            onClick={() => { setShowHistory(!showHistory); setShowReflections(false); }}
+            onClick={() => { setShowHistory(!showHistory); setShowReflections(false); setShowPeople(false); }}
             title="Previous conversations"
             aria-label="Previous conversations"
           ><Icon name="history" /></button>
           <button
             className="icon-btn"
             aria-pressed={showReflections}
-            onClick={() => { setShowReflections(!showReflections); setShowHistory(false); }}
+            onClick={() => { setShowReflections(!showReflections); setShowHistory(false); setShowPeople(false); }}
             title="Pending insights"
             aria-label="Pending insights"
           ><Icon name="insight" /></button>
+          <button
+            className="icon-btn"
+            aria-pressed={showPeople}
+            onClick={() => { setShowPeople(!showPeople); setShowHistory(false); setShowReflections(false); }}
+            title="People"
+            aria-label="People"
+          ><Icon name="users" /></button>
           <button
             className="icon-btn"
             onClick={handleSettingsClick}
@@ -606,6 +616,8 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({ onSettingsClick })
         <ConversationHistoryPanel onSelectConversation={handleSelectConversation} />
       ) : showReflections ? (
         <ReflectionsPanel />
+      ) : showPeople ? (
+        <PeoplePanel />
       ) : (
         <div className="chat-messages" ref={messagesListRef}>
           {messages.length === 0 ? (
