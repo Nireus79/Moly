@@ -275,3 +275,47 @@ func TestAfterLinkingOneJohnTheOtherJohnIsStillOfferedForACorrection(t *testing.
 		t.Fatalf("the linked plumber and the colleague are both listed: %+v", m.People)
 	}
 }
+
+func TestUnlinkPersonUndoesAWrongLinkAndTheReplyStopsBeingToldHim(t *testing.T) {
+	db, s, o := peopleDB(t)
+	repo := NewContactRepository(db)
+	o.Sources = []string{"my colleague John is slow with invoices"}
+	s.Apply(o, []models.MemoryOp{
+		{Op: models.OpAddPerson, Name: "John", Evidence: "my colleague John"},
+		{Op: models.OpSetRole, Person: "new1", Role: "colleague", Of: models.MemoryUser, Evidence: "my colleague John"},
+	})
+	s.ProjectToContacts(repo.InConversation("c1"), "u1", "c1")
+	o2 := o
+	o2.ConversationID, o2.MessageID, o2.Sources = "c2", "m2", []string{"John called about Friday"}
+	if r, _ := s.Apply(o2, []models.MemoryOp{{Op: models.OpLinkPerson, Person: "p1", Evidence: "John called"}}); !r[0].Applied {
+		t.Fatalf("%+v", r)
+	}
+	b := &AnalysisContextBuilder{db: db}
+	told := func() int {
+		return len(b.extractRelevantContacts("u1", "c2", []models.Message{{Role: "user", Content: "John called about Friday"}}))
+	}
+	if told() != 1 {
+		t.Fatal("linked: the reply is told")
+	}
+	o2.Sources = []string{"No, not that John."}
+	if r, _ := s.Apply(o2, []models.MemoryOp{{Op: models.OpUnlinkPerson, Person: "p1", Evidence: "not that John"}}); !r[0].Applied {
+		t.Fatalf("unlinked: %+v", r[0])
+	}
+	if told() != 0 {
+		t.Fatal("unlinked: the reply is not told")
+	}
+	if m, _ := s.Snapshot("u1", "c2"); len(m.People) != 0 {
+		t.Fatalf("c2 no longer mentions him: %+v", m.People)
+	}
+	// a person who began in the conversation cannot be unlinked, and nor can one who was never linked
+	if r, _ := s.Apply(o2, []models.MemoryOp{{Op: models.OpUnlinkPerson, Person: "p1", Evidence: "not that John"}}); r[0].Applied {
+		t.Fatalf("nothing to unlink: %+v", r[0])
+	}
+	o.Sources = []string{"not that John"}
+	if r, _ := s.Apply(o, []models.MemoryOp{{Op: models.OpUnlinkPerson, Person: "p1", Evidence: "not that John"}}); r[0].Applied {
+		t.Fatalf("the person began here: %+v", r[0])
+	}
+	if m, _ := s.Snapshot("u1", "c1"); len(m.People) != 1 {
+		t.Fatalf("c1 keeps his own person: %+v", m.People)
+	}
+}

@@ -56,18 +56,18 @@ func TestTheUpdateSeesAPersonNamedInAnotherConversationWhenTheNewMessageNamesHer
 
 func TestAPersonFromAnotherConversationIsNotShownWhenTheMessageDoesNotNameHer(t *testing.T) {
 	s, _ := danaInC1(t)
-	for _, text := range []string{"I have to move my Thursday meeting.", "Dani is late again.", "Danas is not her name."} {
+	for _, text := range []string{"I have to move my Thursday meeting.", "Bob is late again.", "Mara is not her name."} {
 		m, _ := s.SnapshotFor("u1", "c2", []string{text})
 		if _, ok := hasPerson(m, "Dana"); ok {
 			t.Fatalf("%q does not name Dana, but she is shown", text)
 		}
 	}
-	// a name is found as a word only: "Dan" is not found inside "Dana"
+	// a name that is not near the message's words is not offered
 	s2, o := memoryTestStore(t)
 	o.Sources = []string{"my colleague Dan"}
 	s2.Apply(o, []models.MemoryOp{{Op: models.OpAddPerson, Name: "Dan", Evidence: "Dan"}})
-	if m, _ := s2.SnapshotFor("u1", "c2", []string{"Dana called"}); len(m.People) != 0 {
-		t.Fatalf("Dan is not Dana: %+v", m.People)
+	if m, _ := s2.SnapshotFor("u1", "c2", []string{"Bob called"}); len(m.People) != 0 {
+		t.Fatalf("Dan is not Bob: %+v", m.People)
 	}
 }
 

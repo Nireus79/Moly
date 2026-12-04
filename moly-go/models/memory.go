@@ -82,6 +82,7 @@ const (
 	OpNamePerson        = "name_person"
 	OpMergePerson       = "merge_person"
 	OpLinkPerson        = "link_person" // the message is about a listed person of an earlier conversation: this conversation now mentions them
+	OpUnlinkPerson      = "unlink_person" // the link was wrong (the user corrects it): this conversation no longer mentions that person
 	OpSetRole           = "set_role"
 	OpCorrectRole       = "correct_role"
 	OpAddTrait          = "add_trait"

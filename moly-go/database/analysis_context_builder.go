@@ -299,7 +299,15 @@ func (b *AnalysisContextBuilder) extractRelevantContacts(userID, conversationID 
 	}
 	var relevant []models.Contact
 	for _, c := range contacts {
-		if c.Status != "active" || strings.TrimSpace(c.Name) == "" || !repo.MemoryLinked(userID, c.ID) {
+		if c.Status != "active" || strings.TrimSpace(c.Name) == "" {
+			continue
+		}
+		// A person the memory holds is relevant when the memory has linked her to this conversation (it decided who is meant, in any language and
+		// whatever case the name is written in); an old contact with no memory person is found by its name in the messages, as before.
+		if backed, linked := repo.MemoryState(userID, c.ID); backed {
+			if linked {
+				relevant = append(relevant, *c)
+			}
 			continue
 		}
 		for _, m := range allMessages {
@@ -324,7 +332,13 @@ func EstablishedPeople(repo *ContactRepository, userID string, messages []string
 	}
 	var people []*models.Contact
 	for _, c := range contacts {
-		if c.Status != "active" || strings.TrimSpace(c.Name) == "" || !repo.MemoryLinked(userID, c.ID) {
+		if c.Status != "active" || strings.TrimSpace(c.Name) == "" {
+			continue
+		}
+		if backed, linked := repo.MemoryState(userID, c.ID); backed {
+			if linked {
+				people = append(people, c)
+			}
 			continue
 		}
 		if c.NameStatus != NameStatusNamed {
@@ -342,25 +356,7 @@ func EstablishedPeople(repo *ContactRepository, userID string, messages []string
 }
 
 // mentionsName reports whether text contains name as a whole word or phrase, ignoring case.
-func mentionsName(text, name string) bool {
-	t, n := strings.ToLower(text), strings.ToLower(strings.TrimSpace(name))
-	if n == "" {
-		return false
-	}
-	for from := 0; ; {
-		i := strings.Index(t[from:], n)
-		if i < 0 {
-			return false
-		}
-		start, end := from+i, from+i+len(n)
-		before := start == 0 || !isWordRune(rune(t[start-1]))
-		after := end >= len(t) || !isWordRune(rune(t[end]))
-		if before && after {
-			return true
-		}
-		from = start + 1
-	}
-}
+func mentionsName(text, name string) bool { return exactNameInText(text, name) }
 
 func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }
 

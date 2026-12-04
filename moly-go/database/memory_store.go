@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -157,6 +156,8 @@ func (a *applier) apply(opID int64, op models.MemoryOp) OpResult {
 		return a.mergePerson(opID, op)
 	case models.OpLinkPerson:
 		return a.linkPerson(op)
+	case models.OpUnlinkPerson:
+		return a.unlinkPerson(op)
 	case models.OpSetRole:
 		return a.setRole(opID, op)
 	case models.OpCorrectRole:
@@ -382,6 +383,25 @@ func (a *applier) namedLike(name string, except int64) (ids, here []int64) {
 func (a *applier) linkPerson(op models.MemoryOp) OpResult {
 	if _, _, _, _, ok := a.personOrEarlier(op.Person); !ok {
 		return OpResult{Reason: "no such person, or the user's words do not name them"}
+	}
+	return OpResult{Applied: true, Person: op.Person}
+}
+
+// unlinkPerson undoes a wrong link: this conversation no longer mentions a person of an earlier conversation. A person who began here stays; what was
+// noted about the person while the link stood is kept (it was the user's own words).
+func (a *applier) unlinkPerson(op models.MemoryOp) OpResult {
+	n, ok := parseKey("p", op.Person)
+	if !ok {
+		return OpResult{Reason: "no such person"}
+	}
+	res, err := a.tx.Exec(`DELETE FROM memory_mentions WHERE conversation_id = ? AND user_id = ? AND person_id = ?
+		AND person_id IN (SELECT id FROM memory_people WHERE id = ? AND user_id = ? AND conversation_id != ?)`,
+		a.o.ConversationID, a.o.UserID, n, n, a.o.UserID, a.o.ConversationID)
+	if err != nil {
+		return OpResult{Reason: err.Error()}
+	}
+	if k, _ := res.RowsAffected(); k == 0 {
+		return OpResult{Reason: "this conversation does not mention that person from an earlier one"}
 	}
 	return OpResult{Applied: true, Person: op.Person}
 }
@@ -647,16 +667,8 @@ func nameOfConversation(own map[string]bool, name string) bool { return own[stri
 
 // nameInTexts reports whether name stands in one of the texts as a word of its own (so "Dan" is not found in "Dana").
 func nameInTexts(texts []string, name string) bool {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return false
-	}
-	re, err := regexp.Compile(`(?i)(^|[^\p{L}\p{N}])` + regexp.QuoteMeta(name) + `([^\p{L}\p{N}]|$)`)
-	if err != nil {
-		return false
-	}
 	for _, t := range texts {
-		if re.MatchString(t) {
+		if NameInText(t, name) {
 			return true
 		}
 	}

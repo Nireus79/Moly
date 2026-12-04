@@ -37,15 +37,21 @@ func (r *ContactRepository) InConversation(conversationID string) *ContactReposi
 // decided that this is the same person (see link_person) the reader does not take the earlier person's notes as true of this one. A contact that
 // no memory person stands behind (an old one, or the old path without memory) is told as before.
 func (r *ContactRepository) MemoryLinked(userID string, contactID int64) bool {
+	backed, linked := r.MemoryState(userID, contactID)
+	return !backed || linked
+}
+
+// MemoryState says whether memory people stand behind the contact (backed) and whether one of them belongs to this repository's conversation (linked).
+func (r *ContactRepository) MemoryState(userID string, contactID int64) (backed, linked bool) {
 	var held, here int
 	r.db.QueryRow(`SELECT COUNT(*) FROM memory_people WHERE user_id = ? AND contact_id = ? AND status = 'active'`, userID, contactID).Scan(&held)
 	if held == 0 {
-		return true
+		return false, false
 	}
 	r.db.QueryRow(`SELECT COUNT(*) FROM memory_people p WHERE p.user_id = ? AND p.contact_id = ? AND p.status = 'active'
 		AND (p.conversation_id = ? OR EXISTS (SELECT 1 FROM memory_mentions m WHERE m.person_id = p.id AND m.conversation_id = ?))`,
 		userID, contactID, r.conversationID, r.conversationID).Scan(&here)
-	return here > 0
+	return true, here > 0
 }
 
 // visible is the one condition every read of contacts applies. Its argument is the repository's conversation ("" matches no row).
