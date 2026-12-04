@@ -18,6 +18,12 @@ type MemoryPerson struct {
 	NameStatus string       `json:"nameStatus"`
 	Roles      []MemoryRole `json:"roles"`
 	Traits     []string     `json:"traits"`
+	// KnownFromEarlier marks a person the user named in another conversation and whose name is in the user's new words: the update call is
+	// shown them so that it does not ask again what the memory already holds. They belong to this conversation once an operation uses them.
+	KnownFromEarlier bool `json:"knownFromEarlier,omitempty"`
+	// EarlierMatters are the goals of other conversations that mention this person, newest first, each with its date: what the user worked on
+	// with her before. Nothing new is stored for them; they are the goals Moly already keeps. Only the update call and the reply see them.
+	EarlierMatters []string `json:"earlierMatters,omitempty"`
 }
 
 // MemoryQuestion is a question Moly asked.
@@ -35,6 +41,8 @@ type MemoryFact struct {
 	Fact     string `json:"fact"`
 	Person   string `json:"person"` // "user" or a person id
 	Evidence string `json:"evidence"`
+	// KnownFromEarlier marks a fact of another conversation about a person this conversation mentions.
+	KnownFromEarlier bool `json:"knownFromEarlier,omitempty"`
 }
 
 // Memory is everything Moly remembers of one conversation.
@@ -53,6 +61,8 @@ type MemoryOp struct {
 	Into     string `json:"into,omitempty"` // merge_person: the person that remains
 	Label    string `json:"label,omitempty"`
 	Name     string `json:"name,omitempty"`
+	// Distinct says that the person is another person than a listed one who has the same name (a second John, not the John of an earlier conversation).
+	Distinct bool   `json:"distinct,omitempty"`
 	Role     string `json:"role,omitempty"`
 	Of       string `json:"of,omitempty"`
 	Former   bool   `json:"former,omitempty"`
@@ -71,6 +81,7 @@ const (
 	OpAddPerson         = "add_person"
 	OpNamePerson        = "name_person"
 	OpMergePerson       = "merge_person"
+	OpLinkPerson        = "link_person" // the message is about a listed person of an earlier conversation: this conversation now mentions them
 	OpSetRole           = "set_role"
 	OpCorrectRole       = "correct_role"
 	OpAddTrait          = "add_trait"

@@ -1675,7 +1675,7 @@ func (srv *APIServer) messageProcessorTurn(w http.ResponseWriter, r *http.Reques
 				}
 			}
 			fillDialogue(analysisCtx, openTexts)
-			srv.addMemoryFacts(analysisCtx, userID, req.ConversationID)
+			srv.addMemoryFacts(analysisCtx, userID, req.ConversationID, req.Message)
 			rememberForLogs(openTexts...)
 			if d := analysisCtx.Dialogue; d != nil {
 				rememberForLogs(d.Summary, d.Goal, d.MolyLast, d.UserBefore)
@@ -3185,7 +3185,7 @@ func (srv *APIServer) dialogueBlock(stored *models.AnalysisContext, prev *Previo
 		}
 	}
 	fillDialogue(a, openTexts)
-	srv.addMemoryFacts(a, userID, conversationID)
+	srv.addMemoryFacts(a, userID, conversationID, "")
 	return a.Dialogue.Text()
 }
 

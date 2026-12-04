@@ -291,14 +291,15 @@ func (b *AnalysisContextBuilder) extractRelevantContacts(userID, conversationID 
 	if len(allMessages) == 0 {
 		return []models.Contact{}
 	}
-	contacts, err := NewContactRepository(b.db).InConversation(conversationID).GetByUserID(userID)
+	repo := NewContactRepository(b.db).InConversation(conversationID)
+	contacts, err := repo.GetByUserID(userID)
 	if err != nil {
 		log.Printf("[AnalysisContextBuilder] Warning: Failed to load contacts: %v", err)
 		return []models.Contact{}
 	}
 	var relevant []models.Contact
 	for _, c := range contacts {
-		if c.Status != "active" || strings.TrimSpace(c.Name) == "" {
+		if c.Status != "active" || strings.TrimSpace(c.Name) == "" || !repo.MemoryLinked(userID, c.ID) {
 			continue
 		}
 		for _, m := range allMessages {
@@ -323,7 +324,7 @@ func EstablishedPeople(repo *ContactRepository, userID string, messages []string
 	}
 	var people []*models.Contact
 	for _, c := range contacts {
-		if c.Status != "active" || strings.TrimSpace(c.Name) == "" {
+		if c.Status != "active" || strings.TrimSpace(c.Name) == "" || !repo.MemoryLinked(userID, c.ID) {
 			continue
 		}
 		if c.NameStatus != NameStatusNamed {

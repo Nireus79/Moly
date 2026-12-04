@@ -17,7 +17,7 @@ import (
 //go:embed schema.sql
 var schemaFS embed.FS
 
-const SchemaVersion = 11
+const SchemaVersion = 12
 
 // schemaV1ToV2 adds the conversation_context table to a version 1 database without touching existing data.
 const schemaV1ToV2 = `
@@ -259,6 +259,16 @@ ALTER TABLE users ADD COLUMN recovery_hash TEXT;
 PRAGMA user_version = 11;
 `
 
+// schemaV11ToV12 lets two people of one user share a name (a second John is not the first John: docs of the plan, 2026-12-04). A name stops being
+// the identity: the unique indexes on the name of a memory person and of a projected contact become plain indexes.
+const schemaV11ToV12 = `
+DROP INDEX IF EXISTS idx_memory_people_named;
+CREATE INDEX IF NOT EXISTS idx_memory_people_name ON memory_people(user_id, name COLLATE NOCASE) WHERE name != '' AND status = 'active';
+DROP INDEX IF EXISTS idx_contacts_named;
+CREATE INDEX IF NOT EXISTS idx_contacts_named ON contacts(user_id, name) WHERE name_status = 'named';
+PRAGMA user_version = 12;
+`
+
 // contactsHasNameStatus reports whether the contacts table already has the name_status column.
 func (db *Database) contactsHasNameStatus() (bool, error) {
 	var count int
@@ -457,7 +467,14 @@ func (db *Database) applySchema() error {
 		} else if err := db.execInTransaction(schemaV10ToV11); err != nil {
 			return fmt.Errorf("failed to upgrade schema from version 10: %w", err)
 		}
-		log.Printf("[Database] Upgraded schema from version 10 to %d", SchemaVersion)
+		log.Printf("[Database] Upgraded schema from version 10 to 11")
+		version = 11
+	}
+	if version == 11 && tables > 0 {
+		if err := db.execInTransaction(schemaV11ToV12); err != nil {
+			return fmt.Errorf("failed to upgrade schema from version 11: %w", err)
+		}
+		log.Printf("[Database] Upgraded schema from version 11 to %d", SchemaVersion)
 		return nil
 	}
 	if version != 0 || tables > 0 {

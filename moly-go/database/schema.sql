@@ -1,7 +1,7 @@
 -- Moly database schema: the single source of truth.
 -- Applied once to an empty database. The schema version is stored in
 -- PRAGMA user_version; bump SchemaVersion in database/db.go when this changes.
-PRAGMA user_version = 11;
+PRAGMA user_version = 12;
 
 
 CREATE TABLE about_me (
@@ -102,7 +102,7 @@ CREATE TABLE contacts (
 
 -- A named person belongs to the user and has one row. An unnamed person (a label such as "boss", waiting for a name) belongs to
 -- the conversation it came from: two conversations may each have their own "boss".
-CREATE UNIQUE INDEX idx_contacts_named ON contacts(user_id, name) WHERE name_status = 'named';
+CREATE INDEX idx_contacts_named ON contacts(user_id, name) WHERE name_status = 'named';
 CREATE UNIQUE INDEX idx_contacts_unresolved ON contacts(user_id, origin_conversation_id, name) WHERE name_status != 'named';
 
 CREATE TABLE "context_attributes" (
@@ -901,7 +901,7 @@ CREATE TABLE memory_people (
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
     FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
 );
-CREATE UNIQUE INDEX idx_memory_people_named ON memory_people(user_id, name COLLATE NOCASE) WHERE name != '' AND status = 'active';
+CREATE INDEX idx_memory_people_name ON memory_people(user_id, name COLLATE NOCASE) WHERE name != '' AND status = 'active';
 CREATE INDEX idx_memory_people_conversation ON memory_people(user_id, conversation_id);
 CREATE TABLE memory_roles (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

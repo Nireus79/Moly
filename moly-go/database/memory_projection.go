@@ -85,6 +85,17 @@ func (s *MemoryStore) ProjectToContacts(repo *ContactRepository, userID, convers
 	return nil
 }
 
+// heldByAnother reports whether the contact row belongs to another active person of the memory than the one given.
+func (s *MemoryStore) heldByAnother(userID, personID string, contactID int64) bool {
+	id, ok := parseKey("p", personID)
+	if !ok {
+		return false
+	}
+	var n int
+	s.db.QueryRow(`SELECT COUNT(*) FROM memory_people WHERE user_id = ? AND contact_id = ? AND id != ? AND status = 'active'`, userID, contactID, id).Scan(&n)
+	return n > 0
+}
+
 func (s *MemoryStore) projectPerson(repo *ContactRepository, userID, conversationID string, p models.MemoryPerson, linked int64) (*models.Contact, error) {
 	var c *models.Contact
 	if linked != 0 {
@@ -97,13 +108,19 @@ func (s *MemoryStore) projectPerson(repo *ContactRepository, userID, conversatio
 	if p.Name != "" { // a named person
 		switch {
 		case c != nil && c.NameStatus != NameStatusNamed:
-			named, err := repo.NameContact(userID, c.ID, p.Name) // the same row takes the name, or merges into the person the user already has
+			var named *models.Contact
+			var err error
+			if known, kerr := repo.GetNamedByName(userID, p.Name); kerr == nil && known != nil && s.heldByAnother(userID, p.ID, known.ID) {
+				named, err = repo.NameContactAlone(userID, c.ID, p.Name) // another person of the memory has that name and that row: this one keeps her own
+			} else {
+				named, err = repo.NameContact(userID, c.ID, p.Name) // the same row takes the name, or merges into the person the user already has
+			}
 			if err != nil {
 				return nil, err
 			}
 			c = named
 		case c == nil:
-			if known, err := repo.GetNamedByName(userID, p.Name); err == nil && known != nil {
+			if known, err := repo.GetNamedByName(userID, p.Name); err == nil && known != nil && !s.heldByAnother(userID, p.ID, known.ID) {
 				c = known
 			} else {
 				c = &models.Contact{UserID: userID, Name: p.Name, NameStatus: NameStatusNamed, Relationship: "other", CreatedVia: "conversation", Status: "active", Confidence: 0.9}
@@ -133,7 +150,11 @@ func (s *MemoryStore) projectPerson(repo *ContactRepository, userID, conversatio
 	if c.Relationship == "" {
 		c.Relationship = "other"
 	}
-	if err := repo.Save(c); err != nil {
+	save := repo.Save
+	if c.ID == 0 && p.Name != "" {
+		save = repo.SaveAlone // a new named person is a row of her own, not the row of a namesake
+	}
+	if err := save(c); err != nil {
 		return nil, err
 	}
 	return c, nil

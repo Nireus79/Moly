@@ -86,7 +86,7 @@ func (s *memoryShadow) compute(message string) shadowResult {
 	started := time.Now()
 	var res shadowResult
 	defer func() { res.took = time.Since(started) }()
-	snap, err := s.store.Snapshot(s.userID, s.conversationID)
+	snap, err := s.store.SnapshotFor(s.userID, s.conversationID, s.sources)
 	if err != nil {
 		res.err = err
 		return res
