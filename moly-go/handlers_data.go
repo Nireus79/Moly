@@ -1411,13 +1411,13 @@ func (srv *APIServer) ConversationMemoryHandler(w http.ResponseWriter, r *http.R
 		}
 		rows.Close()
 	}
-	brought := map[string]bool{}
+	brought := map[int64]bool{} // by person, not by name: two people may have the same name and only one of them belongs to this conversation
 	for _, c := range database.EstablishedPeople(memoryPeople, userID, texts) {
-		brought[c.Name] = true
+		brought[c.ID] = true
 	}
 	if contacts, err := memoryPeople.GetByUserID(userID); err == nil {
 		for _, c := range contacts {
-			if c.Status == "active" && brought[c.Name] {
+			if c.Status == "active" && brought[c.ID] {
 				people = append(people, database.PersonLine(c))
 			}
 		}

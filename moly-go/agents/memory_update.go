@@ -42,6 +42,7 @@ Operations (use only these, only the fields shown). A person you add in this ans
 - {"op":"add_person","label":"the user's word for the person, without my, his, her, the or a","name":"the name, only if a message gives one","distinct":true only for another person who has the same name as a listed one,"evidence":"..."}
 - {"op":"name_person","person":"p?","name":"...","distinct":true only when this is another person than the listed one with that name,"evidence":"..."}  a message gives the name of a listed person who has none
 - {"op":"link_person","person":"p?","evidence":"..."}  the message is about a listed person marked knownFromEarlier
+- {"op":"unlink_person","person":"p?","evidence":"..."}  the user says a person linked earlier in this conversation is not the one meant
 - {"op":"merge_person","person":"p?","into":"p?","evidence":"..."}  two entries are one person (for example a listed person who has no name is said to have the name of another listed person)
 - {"op":"set_role","person":"p?","role":"the role word","of":"user or p?","former":false,"evidence":"..."}
 - {"op":"correct_role","person":"p?","from":"old role","to":"new role","evidence":"..."}
@@ -51,6 +52,7 @@ Operations (use only these, only the fields shown). A person you add in this ans
 
 Who a phrase points to:
 - A name that a listed person of this conversation has is that person. A listed person marked knownFromEarlier belongs to another conversation, and a name is not an identity: another person may have the same name. If the message fits what the memory holds of them, it is the same person: add link_person. If it gives them a different role than the memory holds, or says they are another, add_person with the name and "distinct": true. If both are possible and the answer would change whose notes Moly uses, add nothing and ask one question: next "ask", kind "gap", topic "who is" followed by the name, missing "whether this is the person the memory holds under that name", changes "whose notes Moly uses". The user's answer decides. Never add a person whose name is listed without distinct.
+- If the user says a person you linked is not the one meant, add unlink_person for that listed person (with the user's words as evidence), then link or add the right one.
 - A pronoun points to the listed person it fits. With nobody to point to, add nobody and ask who is meant.
 - A phrase for a role ("the boss", "his father", "her daughter", a trade) points to a listed person only when the memory states that role for that person. A role stated between two listed people also names the other end: if one listed person is the parent of another, "the parent of B" is the first and "A's child" is the second. A role no listed person has is a NEW person: add it with its label and no name.
 - A listed person's role never changes because the user mentions a different role. Do not attach a new role word to a listed person unless the message says that this person IS that role.

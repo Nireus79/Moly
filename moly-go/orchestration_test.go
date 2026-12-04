@@ -2691,3 +2691,40 @@ func TestScenarioS83APastedLinkIsAnsweredWithTheNotice(t *testing.T) {
 		t.Fatalf("a message without a link carries no notice")
 	}
 }
+
+// Two people may have the same name; the list of people of a conversation holds the one the memory linked to it, not both (found live 2026-12-04:
+// the list was built by name, so a John who was unlinked after a correction still showed).
+func TestScenarioS42bTwoJohnsOnlyTheLinkedOneIsListed(t *testing.T) {
+	srv, _, userID, token := scenarioServer(t, scriptedLLM{gaps: func() (string, error) { return "[]", nil }})
+	_, convID, _ := sendMessage(t, srv, token, "", "Hi Moly")
+	conn := srv.database.GetConnection()
+	conn.Exec(`INSERT INTO conversations (id, user_id, name, created_at, updated_at) VALUES ('cA', ?, 'n', 1, 1), ('cB', ?, 'n', 1, 1)`, userID, userID)
+	store := database.NewMemoryStore(conn)
+	repo := database.NewContactRepository(srv.database)
+	for i, c := range []struct{ conv, said, role string }{{"cA", "my colleague John", "colleague"}, {"cB", "my plumber John", "plumber"}} {
+		o := database.ApplyOptions{UserID: userID, ConversationID: c.conv, MessageID: "m" + string(rune('1'+i)), Sources: []string{c.said}}
+		if r, _ := store.Apply(o, []models.MemoryOp{{Op: models.OpAddPerson, Name: "John", Distinct: true, Evidence: c.said},
+			{Op: models.OpSetRole, Person: "new1", Role: c.role, Of: models.MemoryUser, Evidence: c.said}}); !r[0].Applied || !r[1].Applied {
+			t.Fatalf("%+v", r)
+		}
+		store.ProjectToContacts(repo.InConversation(c.conv), userID, c.conv)
+	}
+	link := func(person, said string) {
+		o := database.ApplyOptions{UserID: userID, ConversationID: convID, MessageID: "m9", Sources: []string{said}}
+		if r, _ := store.Apply(o, []models.MemoryOp{{Op: models.OpLinkPerson, Person: person, Evidence: said}}); !r[0].Applied {
+			t.Fatalf("%+v", r)
+		}
+	}
+	people := func() []interface{} { _, mem := getMemory(srv, token, convID); p, _ := mem["people"].([]interface{}); return p }
+	var colleague, plumber int64
+	conn.QueryRow(`SELECT id FROM memory_people WHERE conversation_id = 'cA'`).Scan(&colleague)
+	conn.QueryRow(`SELECT id FROM memory_people WHERE conversation_id = 'cB'`).Scan(&plumber)
+	link(fmt.Sprintf("p%d", colleague), "my colleague John")
+	if p := people(); len(p) != 1 || !strings.Contains(p[0].(string), "colleague") {
+		t.Fatalf("only the linked John is listed: %v", p)
+	}
+	link(fmt.Sprintf("p%d", plumber), "my plumber John")
+	if p := people(); len(p) != 2 {
+		t.Fatalf("both are listed once both are linked: %v", p)
+	}
+}
