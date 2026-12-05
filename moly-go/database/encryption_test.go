@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/zalando/go-keyring"
 )
@@ -99,5 +100,52 @@ func TestLoadOrCreateKeyFailsWithoutKeychain(t *testing.T) {
 	t.Setenv(dbKeyEnv, "")
 	if _, err := LoadOrCreateKey(filepath.Join(t.TempDir(), "nk.db")); err == nil {
 		t.Fatal("expected error when keychain is unavailable")
+	}
+}
+
+// A transaction that reads and then writes must not fail with "database is locked" because another writer committed in between
+// (found when a People edit met a background memory update): transactions take the write lock when they begin and wait for it.
+func TestTransactionsWaitForTheWriteLockInsteadOfFailing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.db")
+	key := make([]byte, 32)
+	db, err := OpenEncrypted(path, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("CREATE TABLE t (v INTEGER)"); err != nil {
+		t.Fatal(err)
+	}
+	first, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := first.QueryRow("SELECT COUNT(*) FROM t").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	other := make(chan error, 1)
+	go func() {
+		tx, err := db.Begin()
+		if err != nil {
+			other <- err
+			return
+		}
+		if _, err := tx.Exec("INSERT INTO t VALUES (2)"); err != nil {
+			tx.Rollback()
+			other <- err
+			return
+		}
+		other <- tx.Commit()
+	}()
+	time.Sleep(300 * time.Millisecond)
+	if _, err := first.Exec("INSERT INTO t VALUES (1)"); err != nil {
+		t.Fatalf("a transaction that read first must still be able to write: %v", err)
+	}
+	if err := first.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-other; err != nil {
+		t.Fatalf("the second writer waits its turn: %v", err)
 	}
 }
