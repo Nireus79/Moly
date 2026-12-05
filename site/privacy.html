@@ -22,7 +22,7 @@
 <h2>What Moly stores, and where</h2>
 <table>
 <tr><th>What</th><th>Where</th></tr>
-<tr><td>Your conversations and messages, the people you mention, goals and facts Moly learned from what you wrote, your settings</td><td>An encrypted database (AES-256) in the <code>.moly</code> folder of your user folder on your computer. The key is kept in your operating system's keychain; on a computer without one, you choose a passphrase that protects it (or, knowingly, a key file).</td></tr>
+<tr><td>Your conversations and messages, the people you mention (what you tell Moly about them is kept so it can use it again, including personal things), goals and facts Moly learned from what you wrote, your settings</td><td>An encrypted database (AES-256) in the <code>.moly</code> folder of your user folder on your computer. The key is kept in your operating system's keychain; on a computer without one, you choose a passphrase that protects it (or, knowingly, a key file).</td></tr>
 <tr><td>The AI provider you chose and, if you use Claude or OpenAI, your API key</td><td>The same encrypted database. You can protect the key with a passphrase that Moly never stores. Moly never shows the key again and never writes it to a log.</td></tr>
 <tr><td>A session token for your local profile and your interface preferences</td><td>The browser's extension storage. The API key is not kept there.</td></tr>
 <tr><td>Diagnostic logs</td><td>Files in the <code>.moly</code> folder and in Moly's configuration folder. They do not contain your message text, names or e-mail addresses.</td></tr>
@@ -33,6 +33,7 @@
 <ul>
 <li><strong>With Ollama (a model on your computer): nothing.</strong></li>
 <li><strong>With Claude (Anthropic) or OpenAI:</strong> the messages you write, together with the context Moly needs to understand them (for example a short summary of the conversation and the people you mentioned), are sent to that provider to write the replies. This uses your own API key and is governed by that provider's terms and privacy policy. Moly asks you to confirm this before you save the key. Card numbers and bank account numbers are removed from your text before anything is sent. Other secrets you type (such as passwords) are removed from what Moly stores and from later requests, but the first analysis of a message reads it as you wrote it, so do not type passwords into Moly.</li>
+<li><strong>About other people:</strong> What you write about other people (their role, what they are like, facts about them) is kept in the same encrypted database, and is sent to your AI provider as context when that person comes up again. This can include sensitive things if you write them, such as health, money or work problems. Moly does not filter them. The People screen shows every note, and you can delete a line, a person, or everything.</li>
 <li>Moly sends nothing else anywhere. It has no analytics, no crash reporting to us, and no advertising network.</li>
 </ul>
 
