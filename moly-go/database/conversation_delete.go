@@ -21,6 +21,8 @@ func DeleteConversationData(conn *sql.DB, userID, conversationID string) error {
 		`UPDATE memory_people SET conversation_id = (SELECT m.conversation_id FROM memory_mentions m WHERE m.person_id = memory_people.id AND m.conversation_id != ? LIMIT 1)
 		 WHERE user_id = ? AND conversation_id = ? AND name != '' AND status = 'active'
 		 AND EXISTS (SELECT 1 FROM memory_mentions m WHERE m.person_id = memory_people.id AND m.conversation_id != ?)`,
+		// the contact written for a person the memory is about to forget goes too, or the reply side would keep reading her
+		`DELETE FROM contacts WHERE user_id = ? AND id IN (SELECT contact_id FROM memory_people WHERE conversation_id = ? AND user_id = ? AND contact_id IS NOT NULL)`,
 		`DELETE FROM chat_messages WHERE conversation_id = ? AND user_id = ?`,
 		`DELETE FROM conversation_maturity WHERE conversation_id = ? AND user_id = ?`,
 		`DELETE FROM group_references WHERE conversation_id = ? AND user_id = ?`,
@@ -38,6 +40,9 @@ func DeleteConversationData(conn *sql.DB, userID, conversationID string) error {
 		args := []interface{}{conversationID, userID}
 		if q == `DELETE FROM messages WHERE conversation_id = ?` {
 			args = args[:1]
+		}
+		if strings.HasPrefix(q, "DELETE FROM contacts WHERE user_id = ? AND id IN") {
+			args = []interface{}{userID, conversationID, userID}
 		}
 		if strings.HasPrefix(q, "UPDATE memory_people") {
 			args = []interface{}{conversationID, userID, conversationID, conversationID}

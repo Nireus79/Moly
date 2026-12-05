@@ -94,6 +94,19 @@ export const ManualPanel: React.FC = () => {
         </p>
       </Section>
 
+      <Section title="People">
+        <p>
+          The people icon in the top bar lists the people Moly knows from your conversations: who each one is to you, what they are like,
+          what you told Moly about them, and the matters you worked on with them in earlier conversations (in your own words). On a
+          new day you do not have to explain them again. Press the pencil to correct a role, a trait or a fact, or rename the person,
+          and "Forget this person" (pressed twice) removes them and what Moly learned about them. Two people with the same name are kept
+          apart: Moly asks which one you mean, and you can correct it afterwards.
+        </p>
+        <p>
+          Moly keeps what you tell it about other people, including personal things, so it can use it again. You can see all of it on the People screen and delete a line or the whole person at any time.
+        </p>
+      </Section>
+
       <Section title="Pending insights">
         <p>
           The light bulb icon shows what Moly has guessed about you (your characteristics, interests and aims) and waits for your

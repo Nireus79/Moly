@@ -31,6 +31,29 @@ func (r *ContactRepository) InConversation(conversationID string) *ContactReposi
 	return &ContactRepository{db: r.db, conversationID: conversationID}
 }
 
+// MemoryLinked reports whether the reader of this repository's conversation may be told about the contact. A contact the memory projects belongs to
+// the memory people it was made from: it is told only when one of them belongs to this conversation (began here or is mentioned here). A person
+// from an earlier conversation is not told by name alone, because a name is not an identity: two people may be called John. Until the memory has
+// decided that this is the same person (see link_person) the reader does not take the earlier person's notes as true of this one. A contact that
+// no memory person stands behind (an old one, or the old path without memory) is told as before.
+func (r *ContactRepository) MemoryLinked(userID string, contactID int64) bool {
+	backed, linked := r.MemoryState(userID, contactID)
+	return !backed || linked
+}
+
+// MemoryState says whether memory people stand behind the contact (backed) and whether one of them belongs to this repository's conversation (linked).
+func (r *ContactRepository) MemoryState(userID string, contactID int64) (backed, linked bool) {
+	var held, here int
+	r.db.QueryRow(`SELECT COUNT(*) FROM memory_people WHERE user_id = ? AND contact_id = ? AND status = 'active'`, userID, contactID).Scan(&held)
+	if held == 0 {
+		return false, false
+	}
+	r.db.QueryRow(`SELECT COUNT(*) FROM memory_people p WHERE p.user_id = ? AND p.contact_id = ? AND p.status = 'active'
+		AND (p.conversation_id = ? OR EXISTS (SELECT 1 FROM memory_mentions m WHERE m.person_id = p.id AND m.conversation_id = ?))`,
+		userID, contactID, r.conversationID, r.conversationID).Scan(&here)
+	return true, here > 0
+}
+
 // visible is the one condition every read of contacts applies. Its argument is the repository's conversation ("" matches no row).
 const visible = "(name_status = 'named' OR (origin_conversation_id != '' AND origin_conversation_id = ?))"
 
@@ -43,7 +66,13 @@ const (
 )
 
 // Save creates or updates a contact
-func (r *ContactRepository) Save(contact *models.Contact) error {
+func (r *ContactRepository) Save(contact *models.Contact) error { return r.save(contact, true) }
+
+// SaveAlone saves a person who has no row yet as a row of their own, even when another person has the same name (two people may be called John:
+// Save would take the first John's row). A row that exists (contact.ID set) is updated as always.
+func (r *ContactRepository) SaveAlone(contact *models.Contact) error { return r.save(contact, false) }
+
+func (r *ContactRepository) save(contact *models.Contact, reuseByName bool) error {
 	log.Printf("[Database] ContactRepository: saving contact %s for user %s", contact.Name, contact.UserID)
 
 	if contact.UserID == "" || contact.Name == "" {
@@ -98,7 +127,7 @@ func (r *ContactRepository) Save(contact *models.Contact) error {
 	// made a new one with a new id at every save (found 2026-10-14: the same people appeared with ids 2, 3, 5), and which would
 	// have deleted everything that points at the person (their relations).
 	id := contact.ID
-	if id == 0 {
+	if id == 0 && reuseByName {
 		id = r.existingRowID(contact.UserID, contact.Name, nameStatus, origin)
 	}
 	values := []interface{}{
@@ -467,6 +496,24 @@ func (r *ContactRepository) NameContact(userID string, contactID int64, newName 
 		return nil, err
 	}
 	waiting.Name, waiting.NameStatus, waiting.OriginConversationID, waiting.ContactRole = newName, NameStatusNamed, "", role
+	return waiting, nil
+}
+
+// NameContactAlone gives a waiting person (one without a name) the name, keeping her row, even when another person already has that name:
+// NameContact would merge her into that person.
+func (r *ContactRepository) NameContactAlone(userID string, contactID int64, newName string) (*models.Contact, error) {
+	waiting, err := r.GetByID(userID, contactID)
+	if err != nil {
+		return nil, err
+	}
+	if waiting == nil || waiting.NameStatus == NameStatusNamed || newName == "" {
+		return nil, fmt.Errorf("no person is waiting for a name with id %d", contactID)
+	}
+	if _, err := r.db.Exec(`UPDATE contacts SET name = ?, name_status = 'named', origin_conversation_id = '', updated_at = ? WHERE id = ? AND user_id = ?`,
+		newName, time.Now().Unix(), contactID, userID); err != nil {
+		return nil, err
+	}
+	waiting.Name, waiting.NameStatus, waiting.OriginConversationID = newName, NameStatusNamed, ""
 	return waiting, nil
 }
 

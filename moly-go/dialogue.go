@@ -64,7 +64,7 @@ func memoryFactLines(snap models.Memory) []string {
 }
 
 // addMemoryFacts puts the memory's facts into the dialogue (memory mode only).
-func (srv *APIServer) addMemoryFacts(a *models.AnalysisContext, userID, conversationID string) {
+func (srv *APIServer) addMemoryFacts(a *models.AnalysisContext, userID, conversationID, message string) {
 	if a == nil || a.Dialogue == nil || conversationID == "" || srv.database == nil {
 		return
 	}
@@ -73,6 +73,11 @@ func (srv *APIServer) addMemoryFacts(a *models.AnalysisContext, userID, conversa
 		return
 	}
 	a.Dialogue.Facts = memoryFactLines(snap)
+	// what Moly remembers, from other conversations, about the people the new message and the recent talk name
+	texts := append([]string{message, a.Dialogue.MolyLast}, a.Dialogue.UserSaid...)
+	if full, fullErr := database.NewMemoryStore(srv.database.GetConnection()).SnapshotFor(userID, conversationID, texts); fullErr == nil {
+		a.Dialogue.Earlier = memoryEarlierLines(full)
+	}
 	// the questions Moly asked that are still open are the memory's, not the old clarification store's
 	var open []string
 	for _, q := range snap.Questions {
@@ -84,4 +89,48 @@ func (srv *APIServer) addMemoryFacts(a *models.AnalysisContext, userID, conversa
 		open = open[len(open)-3:]
 	}
 	a.Dialogue.Open = open
+}
+
+// memoryEarlierLines writes what Moly holds, from other conversations, about the named people the snapshot shows: their facts and the matters
+// the user worked on with them. At most the latest 20 lines, each cut short.
+func memoryEarlierLines(snap models.Memory) []string {
+	cut := func(s string) string {
+		if r := []rune(strings.TrimSpace(s)); len(r) > 200 {
+			return string(r[:200]) + " ..."
+		}
+		return strings.TrimSpace(s)
+	}
+	// two people may share a name: then each line says which one (by id, as in the memory the update call reads)
+	count := map[string]int{}
+	for _, p := range snap.People {
+		count[strings.ToLower(p.Name)]++
+	}
+	label := func(p models.MemoryPerson) string {
+		if count[strings.ToLower(p.Name)] > 1 {
+			return p.Name + " (" + p.ID + ")"
+		}
+		return p.Name
+	}
+	name := map[string]string{}
+	for _, p := range snap.People {
+		name[p.ID] = label(p)
+	}
+	var lines []string
+	for _, p := range snap.People {
+		if p.Name == "" {
+			continue
+		}
+		for _, m := range p.EarlierMatters {
+			lines = append(lines, label(p)+", earlier, "+cut(m))
+		}
+	}
+	for _, f := range snap.Facts {
+		if f.KnownFromEarlier && name[f.Person] != "" {
+			lines = append(lines, name[f.Person]+": "+cut(f.Fact))
+		}
+	}
+	if len(lines) > 20 {
+		lines = lines[:20]
+	}
+	return lines
 }

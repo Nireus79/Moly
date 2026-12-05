@@ -154,6 +154,10 @@ func (a *applier) apply(opID int64, op models.MemoryOp) OpResult {
 		return a.namePerson(opID, op)
 	case models.OpMergePerson:
 		return a.mergePerson(opID, op)
+	case models.OpLinkPerson:
+		return a.linkPerson(op)
+	case models.OpUnlinkPerson:
+		return a.unlinkPerson(op)
 	case models.OpSetRole:
 		return a.setRole(opID, op)
 	case models.OpCorrectRole:
@@ -192,7 +196,7 @@ func (a *applier) wordInSources(word string) bool {
 		return false
 	}
 	for _, src := range a.o.Sources {
-		if containsWord(src, word) {
+		if containsName(src, word) {
 			return true
 		}
 	}
@@ -203,6 +207,12 @@ func squeeze(s string) string { return strings.ToLower(strings.Join(strings.Fiel
 
 func containsWord(text, word string) bool {
 	return word != "" && strings.Contains(squeeze(text), squeeze(word))
+}
+
+// containsName is containsWord for a name or a label that the model gives in its base form while the user's words may carry it in another form of
+// the same word (found live 2026-12-05: Νίκος was never saved because the user wrote "στον Νίκο"). Any language: see NameInText.
+func containsName(text, name string) bool {
+	return containsWord(text, name) || NameInText(text, name)
 }
 
 // person ids are "p<number>".
@@ -229,28 +239,54 @@ func (a *applier) person(id string) (pid int64, name, label, status string, ok b
 	return pid, name, label, status, err == nil
 }
 
+// personOrEarlier is person, and also finds a person the user named in another conversation when the user's own words name them now: the
+// conversation then mentions them (the same link addPerson makes for a name it knows), inside this transaction, so a refused turn leaves nothing.
+func (a *applier) personOrEarlier(id string) (pid int64, name, label, status string, ok bool) {
+	if pid, name, label, status, ok = a.person(id); ok {
+		return
+	}
+	n, good := parseKey("p", id)
+	if !good {
+		return 0, "", "", "", false
+	}
+	if err := a.tx.QueryRow(`SELECT id, name, label, name_status FROM memory_people
+		WHERE id = ? AND user_id = ? AND status = 'active' AND name_status = 'named' AND name != ''`, n, a.o.UserID).Scan(&pid, &name, &label, &status); err != nil {
+		return 0, "", "", "", false
+	}
+	if !nameInTexts(a.o.Sources, name) {
+		return 0, "", "", "", false
+	}
+	if _, err := a.tx.Exec(`INSERT OR IGNORE INTO memory_mentions (conversation_id, person_id, user_id, created_at) VALUES (?, ?, ?, ?)`, a.o.ConversationID, pid, a.o.UserID, a.now); err != nil {
+		return 0, "", "", "", false
+	}
+	return pid, name, label, status, true
+}
+
 func (a *applier) addPerson(opID int64, op models.MemoryOp) OpResult {
 	if op.Name == "" && op.Label == "" {
 		return OpResult{Reason: "a person needs a name or a label"}
 	}
 	// The name or the label must be the user's own word: in the evidence, or at least in the message and the last messages (the update may quote
 	// a whole sentence as evidence and put the name in the neighbouring one).
-	if !containsWord(op.Evidence, op.Name) && !containsWord(op.Evidence, op.Label) && !a.wordInSources(op.Name) && !a.wordInSources(op.Label) {
+	if !containsName(op.Evidence, op.Name) && !containsName(op.Evidence, op.Label) && !a.wordInSources(op.Name) && !a.wordInSources(op.Label) {
 		return OpResult{Reason: "neither the name nor the label is in the user's words"}
 	}
 	if op.Name != "" {
-		var id int64
-		var origin string
-		err := a.tx.QueryRow(`SELECT id, conversation_id FROM memory_people WHERE user_id = ? AND name = ? COLLATE NOCASE AND status = 'active'`, a.o.UserID, op.Name).Scan(&id, &origin)
-		if err == nil {
-			if _, _, _, _, here := a.person(personKey(id)); here {
-				return OpResult{Person: personKey(id), Reason: fmt.Sprintf("%s is already in this conversation: use it", personKey(id))}
-			}
-			// a person the user named in another conversation: this conversation now mentions them
-			if _, err := a.tx.Exec(`INSERT OR IGNORE INTO memory_mentions (conversation_id, person_id, user_id, created_at) VALUES (?, ?, ?, ?)`, a.o.ConversationID, id, a.o.UserID, a.now); err != nil {
+		// A name is a hint, not an identity: two people may be called John. The model says it is another person with distinct; without it the name
+		// is the person the user already has (one: this conversation now mentions them; several: it must say which, by id).
+		ids, here := a.namedLike(op.Name, 0)
+		switch {
+		case op.Distinct:
+			// another person: falls through to the insert
+		case len(here) > 0:
+			return OpResult{Person: personKey(here[0]), Reason: fmt.Sprintf("%s is already in this conversation: use it", personKey(here[0]))}
+		case len(ids) == 1:
+			if _, err := a.tx.Exec(`INSERT OR IGNORE INTO memory_mentions (conversation_id, person_id, user_id, created_at) VALUES (?, ?, ?, ?)`, a.o.ConversationID, ids[0], a.o.UserID, a.now); err != nil {
 				return OpResult{Reason: err.Error()}
 			}
-			return OpResult{Applied: true, Person: personKey(id), Reason: "a person the user named before"}
+			return OpResult{Applied: true, Person: personKey(ids[0]), Reason: "a person the user named before"}
+		case len(ids) > 1:
+			return OpResult{Reason: "several people have this name: use the id of the one meant, or add another person with distinct"}
 		}
 	} else {
 		var id int64
@@ -278,7 +314,7 @@ func (a *applier) namePerson(opID int64, op models.MemoryOp) OpResult {
 	if !ok {
 		return OpResult{Reason: "no such person in this conversation"}
 	}
-	if op.Name == "" || !containsWord(op.Evidence, op.Name) {
+	if op.Name == "" || !containsName(op.Evidence, op.Name) {
 		return OpResult{Reason: "the evidence does not hold the name"}
 	}
 	if status == "named" {
@@ -287,11 +323,15 @@ func (a *applier) namePerson(opID int64, op models.MemoryOp) OpResult {
 		}
 		return OpResult{Reason: "the person already has a name"}
 	}
-	var other int64
-	if err := a.tx.QueryRow(`SELECT id FROM memory_people WHERE user_id = ? AND name = ? COLLATE NOCASE AND status = 'active' AND id != ?`, a.o.UserID, op.Name, pid).Scan(&other); err == nil {
-		if _, _, _, _, here := a.person(personKey(other)); here {
-			return OpResult{Reason: fmt.Sprintf("the name belongs to %s: merge_person instead", personKey(other))}
-		}
+	others, here := a.namedLike(op.Name, pid)
+	if !op.Distinct && len(here) > 0 {
+		return OpResult{Reason: fmt.Sprintf("the name belongs to %s: merge_person instead", personKey(here[0]))}
+	}
+	if !op.Distinct && len(others) > 1 {
+		return OpResult{Reason: "several people have this name: merge_person with the one meant, or name this one with distinct"}
+	}
+	if !op.Distinct && len(others) == 1 {
+		other := others[0]
 		// the name is a person the user named in another conversation: the name comes first, the comparison after (docs/ORCHESTRATOR_DESIGN.md,
 		// 2026-10-14) - the person who waited for a name is that person, and this conversation now mentions them
 		if err := a.mergeInto(pid, other); err != nil {
@@ -313,14 +353,63 @@ func (a *applier) namePerson(opID int64, op models.MemoryOp) OpResult {
 
 func (a *applier) mergePerson(opID int64, op models.MemoryOp) OpResult {
 	from, _, _, _, ok1 := a.person(op.Person)
-	into, _, _, _, ok2 := a.person(op.Into)
+	into, _, _, _, ok2 := a.personOrEarlier(op.Into) // the user's own words must name the earlier person
 	if !ok1 || !ok2 || from == into {
-		return OpResult{Reason: "merge needs two different people of this conversation"}
+		return OpResult{Reason: "merge needs two different people of this conversation, or one of them named by the user from an earlier conversation"}
 	}
 	if err := a.mergeInto(from, into); err != nil {
 		return OpResult{Reason: err.Error()}
 	}
 	return OpResult{Applied: true, Person: op.Into}
+}
+
+// namedLike returns the ids of the user's active people who have this name (case ignored), except one, and which of them belong to this conversation.
+func (a *applier) namedLike(name string, except int64) (ids, here []int64) {
+	rows, err := a.tx.Query(`SELECT id FROM memory_people WHERE user_id = ? AND name = ? COLLATE NOCASE AND status = 'active' AND id != ? ORDER BY id`, a.o.UserID, name, except)
+	if err != nil {
+		return nil, nil
+	}
+	for rows.Next() {
+		var id int64
+		if rows.Scan(&id) == nil {
+			ids = append(ids, id)
+		}
+	}
+	rows.Close()
+	for _, id := range ids {
+		if _, _, _, _, ok := a.person(personKey(id)); ok {
+			here = append(here, id)
+		}
+	}
+	return ids, here
+}
+
+// linkPerson records that the message is about a person of an earlier conversation (the model decided it is the same person): this conversation
+// now mentions them. The user's own words must name them (personOrEarlier).
+func (a *applier) linkPerson(op models.MemoryOp) OpResult {
+	if _, _, _, _, ok := a.personOrEarlier(op.Person); !ok {
+		return OpResult{Reason: "no such person, or the user's words do not name them"}
+	}
+	return OpResult{Applied: true, Person: op.Person}
+}
+
+// unlinkPerson undoes a wrong link: this conversation no longer mentions a person of an earlier conversation. A person who began here stays; what was
+// noted about the person while the link stood is kept (it was the user's own words).
+func (a *applier) unlinkPerson(op models.MemoryOp) OpResult {
+	n, ok := parseKey("p", op.Person)
+	if !ok {
+		return OpResult{Reason: "no such person"}
+	}
+	res, err := a.tx.Exec(`DELETE FROM memory_mentions WHERE conversation_id = ? AND user_id = ? AND person_id = ?
+		AND person_id IN (SELECT id FROM memory_people WHERE id = ? AND user_id = ? AND conversation_id != ?)`,
+		a.o.ConversationID, a.o.UserID, n, n, a.o.UserID, a.o.ConversationID)
+	if err != nil {
+		return OpResult{Reason: err.Error()}
+	}
+	if k, _ := res.RowsAffected(); k == 0 {
+		return OpResult{Reason: "this conversation does not mention that person from an earlier one"}
+	}
+	return OpResult{Applied: true, Person: op.Person}
 }
 
 // mergeInto makes the person "from" part of the person "into": what was known of the first is known of the second, and the first is gone.
@@ -352,7 +441,7 @@ func (a *applier) roleOwner(of string, self int64) (sql.NullInt64, bool) {
 	if of == "" || strings.EqualFold(of, models.MemoryUser) {
 		return sql.NullInt64{}, true
 	}
-	pid, _, _, _, ok := a.person(of)
+	pid, _, _, _, ok := a.personOrEarlier(of)
 	if !ok || pid == self {
 		return sql.NullInt64{}, false
 	}
@@ -360,7 +449,7 @@ func (a *applier) roleOwner(of string, self int64) (sql.NullInt64, bool) {
 }
 
 func (a *applier) setRole(opID int64, op models.MemoryOp) OpResult {
-	pid, _, _, _, ok := a.person(op.Person)
+	pid, _, _, _, ok := a.personOrEarlier(op.Person)
 	if !ok {
 		return OpResult{Reason: "no such person in this conversation"}
 	}
@@ -393,7 +482,7 @@ func (a *applier) setRole(opID int64, op models.MemoryOp) OpResult {
 }
 
 func (a *applier) correctRole(opID int64, op models.MemoryOp) OpResult {
-	pid, _, _, _, ok := a.person(op.Person)
+	pid, _, _, _, ok := a.personOrEarlier(op.Person)
 	if !ok {
 		return OpResult{Reason: "no such person in this conversation"}
 	}
@@ -423,7 +512,7 @@ func (a *applier) addTrait(opID int64, op models.MemoryOp) OpResult {
 	if strings.EqualFold(op.Person, models.MemoryUser) || op.Person == "" {
 		return a.insertFact(opID, op.Trait, 0, op.Evidence)
 	}
-	pid, _, _, _, ok := a.person(op.Person)
+	pid, _, _, _, ok := a.personOrEarlier(op.Person)
 	if !ok {
 		return OpResult{Reason: "no such person in this conversation"}
 	}
@@ -444,7 +533,7 @@ func (a *applier) addFact(opID int64, op models.MemoryOp) OpResult {
 	}
 	var pid int64
 	if op.Person != "" && !strings.EqualFold(op.Person, models.MemoryUser) {
-		id, _, _, _, ok := a.person(op.Person)
+		id, _, _, _, ok := a.personOrEarlier(op.Person)
 		if !ok {
 			return OpResult{Reason: "no such person in this conversation"}
 		}
@@ -563,8 +652,114 @@ func (s *MemoryStore) OpenQuestion(userID, conversationID, messageID, kind, abou
 
 // Snapshot reads the memory of one conversation, in the form the update call is shown.
 func (s *MemoryStore) Snapshot(userID, conversationID string) (models.Memory, error) {
+	return s.snapshot(userID, conversationID, nil)
+}
+
+// maxEarlierPeople bounds how many people from other conversations the update call is shown at once.
+const maxEarlierPeople = 5
+
+// SnapshotFor is Snapshot for the update call of a new message: besides the people of this conversation it holds the people the user named in
+// another conversation whose name stands in texts (the new message and the last messages). Without them the call sees an empty memory on the
+// first message that names a person it already knows, and asks what the memory holds. Nothing is written: a person joins this conversation only
+// when an operation uses them (see personOrEarlier), inside the turn's transaction.
+func (s *MemoryStore) SnapshotFor(userID, conversationID string, texts []string) (models.Memory, error) {
+	return s.snapshot(userID, conversationID, texts)
+}
+
+// nameOfConversation reports whether a person who BEGAN in this conversation has the name. A namesake the conversation only mentions (linked from an
+// earlier one) does not count: the user may have been wrong, or Moly may have guessed wrong, and then the other earlier person must stay offered
+// so that the model can link him (found live 2026-12-04: "no, I meant my colleague" made a third John because the colleague was hidden).
+func nameOfConversation(own map[string]bool, name string) bool { return own[strings.ToLower(strings.TrimSpace(name))] }
+
+// nameInTexts reports whether name stands in one of the texts as a word of its own (so "Dan" is not found in "Dana").
+func nameInTexts(texts []string, name string) bool {
+	for _, t := range texts {
+		if NameInText(t, name) {
+			return true
+		}
+	}
+	return false
+}
+
+const (
+	maxEarlierFacts   = 5
+	maxEarlierMatters = 3
+)
+
+// EarlierSaid is one thing the user said about a person in a conversation, as the user's own words that justified an operation on her.
+type EarlierSaid struct {
+	ConversationID, Date, Said string
+}
+
+// earlierSaid reads what the user said about a person in other conversations, newest first: the evidence (the user's own quoted words) of the applied
+// operations that changed what Moly holds about her. It is about her, unlike the goal of a conversation, which is one for all the people it names.
+func (s *MemoryStore) earlierSaid(userID string, personID int64, exceptConversation string, limit int) []EarlierSaid {
+	// the driver has no JSON functions: the person is matched in the stored text (the closing quote makes "p3" differ from "p31") and read in Go
+	rows, err := s.db.Query(`SELECT conversation_id, created_at, op FROM memory_ops
+		WHERE user_id = ? AND status = ? AND conversation_id != ? AND op LIKE ? ORDER BY id DESC LIMIT ?`,
+		userID, opApplied, exceptConversation, `%"person":"`+personKey(personID)+`"%`, limit*6)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var out []EarlierSaid
+	seen := map[string]bool{}
+	for rows.Next() && len(out) < limit {
+		var w EarlierSaid
+		var at int64
+		var raw string
+		var op models.MemoryOp
+		if rows.Scan(&w.ConversationID, &at, &raw) != nil || json.Unmarshal([]byte(raw), &op) != nil || op.Person != personKey(personID) {
+			continue
+		}
+		switch op.Op {
+		case models.OpAddTrait, models.OpAddFact, models.OpSetRole, models.OpCorrectRole:
+		default:
+			continue
+		}
+		w.Date, w.Said = time.Unix(at, 0).Format("2006-01-02"), strings.TrimSpace(op.Evidence)
+		if w.Said == "" {
+			continue
+		}
+		if k := w.ConversationID + w.Said; !seen[k] {
+			seen[k] = true
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// addEarlierNotes gives each named person of the snapshot (one of this conversation or one shown as known from earlier) what Moly holds about her
+// from the user's other conversations: her facts (the user's words with them) and what the user said about her in them (the quoted words behind each thing Moly stored).
+func (s *MemoryStore) addEarlierNotes(userID, conversationID string, m *models.Memory, index map[int64]int) error {
+	for id, i := range index {
+		p := m.People[i]
+		if p.Name == "" {
+			continue
+		}
+		frows, err := s.db.Query(`SELECT fact, evidence FROM memory_facts WHERE user_id = ? AND person_id = ? AND conversation_id != ? ORDER BY id DESC LIMIT ?`,
+			userID, id, conversationID, maxEarlierFacts)
+		if err != nil {
+			return err
+		}
+		for frows.Next() {
+			f := models.MemoryFact{Person: p.ID, KnownFromEarlier: true}
+			if frows.Scan(&f.Fact, &f.Evidence) == nil {
+				m.Facts = append(m.Facts, f)
+			}
+		}
+		frows.Close()
+		for _, w := range s.earlierSaid(userID, id, conversationID, maxEarlierMatters) {
+			m.People[i].EarlierMatters = append(m.People[i].EarlierMatters, w.Date+": you said \""+w.Said+"\"")
+		}
+	}
+	return nil
+}
+
+func (s *MemoryStore) snapshot(userID, conversationID string, texts []string) (models.Memory, error) {
 	m := models.Memory{People: []models.MemoryPerson{}, Questions: []models.MemoryQuestion{}, Facts: []models.MemoryFact{}}
-	rows, err := s.db.Query(`SELECT p.id, p.name, p.label, p.name_status FROM memory_people p
+	ownNames := map[string]bool{} // names of people who began in this conversation
+	rows, err := s.db.Query(`SELECT p.id, p.name, p.label, p.name_status, p.conversation_id FROM memory_people p
 		WHERE p.user_id = ? AND p.status = 'active'
 		AND (p.conversation_id = ? OR EXISTS (SELECT 1 FROM memory_mentions mm WHERE mm.person_id = p.id AND mm.conversation_id = ?))
 		ORDER BY p.id`, userID, conversationID, conversationID)
@@ -575,15 +770,50 @@ func (s *MemoryStore) Snapshot(userID, conversationID string) (models.Memory, er
 	for rows.Next() {
 		var id int64
 		var p models.MemoryPerson
-		if err := rows.Scan(&id, &p.Name, &p.Label, &p.NameStatus); err != nil {
+		var origin string
+		if err := rows.Scan(&id, &p.Name, &p.Label, &p.NameStatus, &origin); err != nil {
 			rows.Close()
 			return m, err
+		}
+		if origin == conversationID && p.Name != "" {
+			ownNames[strings.ToLower(strings.TrimSpace(p.Name))] = true
 		}
 		p.ID, p.Roles, p.Traits = personKey(id), []models.MemoryRole{}, []string{}
 		index[id] = len(m.People)
 		m.People = append(m.People, p)
 	}
 	rows.Close()
+	if len(texts) > 0 {
+		erows, err := s.db.Query(`SELECT p.id, p.name, p.label, p.name_status FROM memory_people p
+			WHERE p.user_id = ? AND p.status = 'active' AND p.name_status = 'named' AND p.name != '' AND p.conversation_id != ?
+			AND NOT EXISTS (SELECT 1 FROM memory_mentions mm WHERE mm.person_id = p.id AND mm.conversation_id = ?)
+			ORDER BY p.id DESC`, userID, conversationID, conversationID)
+		if err != nil {
+			return m, err
+		}
+		earlier := 0
+		for erows.Next() && earlier < maxEarlierPeople {
+			var id int64
+			var p models.MemoryPerson
+			if err := erows.Scan(&id, &p.Name, &p.Label, &p.NameStatus); err != nil {
+				erows.Close()
+				return m, err
+			}
+			if !nameInTexts(texts, p.Name) || nameOfConversation(ownNames, p.Name) {
+				continue // a name this conversation already has is that person; an earlier namesake is not offered again
+			}
+			p.ID, p.Roles, p.Traits, p.KnownFromEarlier = personKey(id), []models.MemoryRole{}, []string{}, true
+			index[id] = len(m.People)
+			m.People = append(m.People, p)
+			earlier++
+		}
+		erows.Close()
+	}
+	if len(texts) > 0 {
+		if err := s.addEarlierNotes(userID, conversationID, &m, index); err != nil {
+			return m, err
+		}
+	}
 	rrows, err := s.db.Query(`SELECT person_id, role, of_person_id, former FROM memory_roles WHERE user_id = ? AND ended_op_id IS NULL ORDER BY id`, userID)
 	if err != nil {
 		return m, err
