@@ -39,15 +39,15 @@ const memoryUpdateRules = `Answer with ONLY one JSON object: {"ops": [...], "nex
 Every operation carries "evidence": words copied exactly from the new message or from the last messages that show the change. An operation without such words is wrong. People are written only by their id from the memory ("p1"), and the user is "user".
 
 Operations (use only these, only the fields shown). A person you add in this answer is called new1, new2 ... in the order you add them; the operations that follow in the same answer point to that person by that word, never by a guess at an id:
-- {"op":"add_person","label":"the user's word for the person, without my, his, her, the or a","name":"the name, only if a message gives one","distinct":true only for another person who has the same name as a listed one,"evidence":"..."}
+- {"op":"add_person","label":"the user's word for the person, without my, his, her, the or a","name":"the name in its basic form (as a dictionary or an address book would write it, not the form a sentence put it in), only if a message gives one","distinct":true only for another person who has the same name as a listed one,"evidence":"..."}
 - {"op":"name_person","person":"p?","name":"...","distinct":true only when this is another person than the listed one with that name,"evidence":"..."}  a message gives the name of a listed person who has none
 - {"op":"link_person","person":"p?","evidence":"..."}  the message is about a listed person marked knownFromEarlier
 - {"op":"unlink_person","person":"p?","evidence":"..."}  the user says a person linked earlier in this conversation is not the one meant
 - {"op":"merge_person","person":"p?","into":"p?","evidence":"..."}  two entries are one person (for example a listed person who has no name is said to have the name of another listed person)
 - {"op":"set_role","person":"p?","role":"the role word","of":"user or p?","former":false,"evidence":"..."}
 - {"op":"correct_role","person":"p?","from":"old role","to":"new role","evidence":"..."}
-- {"op":"add_trait","person":"p? or user","trait":"a short statement","evidence":"..."}
-- {"op":"add_fact","person":"p? or user","fact":"...","evidence":"..."}
+- {"op":"add_trait","person":"p? or user","trait":"a short statement, written, in the language the user writes, as a note the user will read about the person: leave the user out where you can, otherwise say you, never the user","evidence":"..."}
+- {"op":"add_fact","person":"p? or user","fact":"... (written, in the language the user writes, as a note the user will read: leave the user out where you can, otherwise say you, never the user)","evidence":"..."}
 - {"op":"close_question","question":"q?","state":"answered|declined","evidence":"..."}
 
 Who a phrase points to:

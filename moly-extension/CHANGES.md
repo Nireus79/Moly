@@ -5,6 +5,7 @@
 - **People across conversations:** a person you name is known again in a new conversation with their role, traits, facts and the matters you worked on with them (their facts and earlier matters are shown to the model only for people your message names, in any form of the name).
 - **People screen** (people icon beside History and Pending insights): view, correct and delete what Moly knows about each person; "Forget this person" removes them and what was learned.
 - **Same name, different person:** Moly asks which one is meant, remembers the answer, and takes a correction; two people with one name are two contacts.
+- A new person is saved when the name is written in another form of the word (the save check accepts any form); notes about a person are written to read naturally to you ("you", not "the user"), in your language.
 - Manual: a People section.
 
 ## 0.1.3 (prepared 2026-11-19, not yet submitted)
