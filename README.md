@@ -10,7 +10,7 @@ Moly is an Android app and a browser extension (Chrome, Edge, Brave, Firefox) wi
 
 **Support:** Moly is free. If it helps you, please [sponsor the project](https://github.com/sponsors/Nireus79).
 
-**Status:** version 0.1.3, still young. The Android app and the three extensions are published; the Linux installer is tested; the Windows installer is tested only under Wine; the Mac installer has never run on a Mac. Problems and questions: [Hermes_creative@proton.me](mailto:Hermes_creative@proton.me) or the issues page. Moly is a writing coach, not a crisis, medical or legal service.
+**Status:** version 0.1.4, still young. The Android app and the three extensions are published; the Linux installer is tested; the Windows installer is tested only under Wine; the Mac installer has never run on a Mac. Problems and questions: [Hermes_creative@proton.me](mailto:Hermes_creative@proton.me) or the issues page. Moly is a writing coach, not a crisis, medical or legal service.
 
 ---
 
