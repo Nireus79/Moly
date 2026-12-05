@@ -83,3 +83,42 @@ func TestAGreekPersonOfAnEarlierConversationIsOfferedWhenTheNameIsInAnotherCase(
 		t.Fatalf("c2 mentions him: %+v", m.People)
 	}
 }
+
+// Found live 2026-12-05: a new person could not be saved when the user's words carried the name in another form ("στον Νίκο" for Νίκος): the name
+// had to appear letter for letter, so no inflected name could ever be saved.
+func TestAPersonIsSavedWhenTheUsersWordsCarryTheNameInAnotherForm(t *testing.T) {
+	s, o := memoryTestStore(t)
+	o.Sources = []string{"Πρέπει να τηλεφωνήσω στον Νίκο", "Είναι φίλος και με χρειάζεται. Τον απέλυσαν από τη δουλειά του."}
+	r, err := s.Apply(o, []models.MemoryOp{
+		{Op: models.OpAddPerson, Name: "Νίκος", Label: "Νίκος", Evidence: "στον Νίκο"},
+		{Op: models.OpSetRole, Person: "new1", Role: "φίλος", Of: models.MemoryUser, Evidence: "Είναι φίλος και με χρειάζεται."},
+		{Op: models.OpAddFact, Person: "new1", Fact: "Τον απέλυσαν από τη δουλειά του", Evidence: "Τον απέλυσαν από τη δουλειά του."},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, x := range r {
+		if !x.Applied {
+			t.Fatalf("op %d: %+v", i, x)
+		}
+	}
+	m, _ := s.Snapshot("u1", "c1")
+	if p, ok := hasPerson(m, "Νίκος"); !ok || len(p.Roles) != 1 {
+		t.Fatalf("saved with his role: %+v", m.People)
+	}
+}
+
+func TestAPersonIsNotSavedWhenTheUsersWordsHoldAnotherName(t *testing.T) {
+	s, o := memoryTestStore(t)
+	for _, c := range []struct{ said, name string }{
+		{"τηλεφώνησα στον Αλέξανδρο", "Νίκος"},
+		{"Я позвонил Ивану", "Борис"},
+		{"I called Bob", "Boris"},
+	} {
+		o.Sources = []string{c.said}
+		r, _ := s.Apply(o, []models.MemoryOp{{Op: models.OpAddPerson, Name: c.name, Evidence: c.said}})
+		if r[0].Applied {
+			t.Fatalf("%q does not hold %q: %+v", c.said, c.name, r[0])
+		}
+	}
+}

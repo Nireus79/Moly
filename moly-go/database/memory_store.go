@@ -196,7 +196,7 @@ func (a *applier) wordInSources(word string) bool {
 		return false
 	}
 	for _, src := range a.o.Sources {
-		if containsWord(src, word) {
+		if containsName(src, word) {
 			return true
 		}
 	}
@@ -207,6 +207,12 @@ func squeeze(s string) string { return strings.ToLower(strings.Join(strings.Fiel
 
 func containsWord(text, word string) bool {
 	return word != "" && strings.Contains(squeeze(text), squeeze(word))
+}
+
+// containsName is containsWord for a name or a label that the model gives in its base form while the user's words may carry it in another form of
+// the same word (found live 2026-12-05: Νίκος was never saved because the user wrote "στον Νίκο"). Any language: see NameInText.
+func containsName(text, name string) bool {
+	return containsWord(text, name) || NameInText(text, name)
 }
 
 // person ids are "p<number>".
@@ -262,7 +268,7 @@ func (a *applier) addPerson(opID int64, op models.MemoryOp) OpResult {
 	}
 	// The name or the label must be the user's own word: in the evidence, or at least in the message and the last messages (the update may quote
 	// a whole sentence as evidence and put the name in the neighbouring one).
-	if !containsWord(op.Evidence, op.Name) && !containsWord(op.Evidence, op.Label) && !a.wordInSources(op.Name) && !a.wordInSources(op.Label) {
+	if !containsName(op.Evidence, op.Name) && !containsName(op.Evidence, op.Label) && !a.wordInSources(op.Name) && !a.wordInSources(op.Label) {
 		return OpResult{Reason: "neither the name nor the label is in the user's words"}
 	}
 	if op.Name != "" {
@@ -308,7 +314,7 @@ func (a *applier) namePerson(opID int64, op models.MemoryOp) OpResult {
 	if !ok {
 		return OpResult{Reason: "no such person in this conversation"}
 	}
-	if op.Name == "" || !containsWord(op.Evidence, op.Name) {
+	if op.Name == "" || !containsName(op.Evidence, op.Name) {
 		return OpResult{Reason: "the evidence does not hold the name"}
 	}
 	if status == "named" {
