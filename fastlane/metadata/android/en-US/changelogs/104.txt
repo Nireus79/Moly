@@ -1,0 +1,1 @@
+Moly now remembers the people you talk about from one day to the next, shows them on a new People screen where you can correct or forget them, and keeps two people with the same name apart.
